@@ -11,6 +11,7 @@ import com.google.android.material.color.MaterialColors
 import com.looker.droidify.R
 import com.looker.droidify.database.Database
 import com.looker.droidify.databinding.RepositoryItemBinding
+import com.looker.droidify.github.ForgeKind
 import com.looker.droidify.model.Repository
 import com.looker.droidify.utility.RepoSyncErrorManager
 import com.looker.droidify.utility.common.extension.authentication
@@ -101,9 +102,14 @@ class RepositoriesAdapter(
             holder.repoState.backgroundTintList = ColorStateList.valueOf(colorSurfaceContainer)
         }
 
-        val gitHubSlug = repository.gitHubSlug
-        if (gitHubSlug != null) {
-            holder.repoIcon.load("https://github.com/${gitHubSlug.first}.png")
+        val forge = repository.externalForge
+        if (forge != null) {
+            val avatarUrl = when (forge.kind) {
+                ForgeKind.GITHUB -> "https://github.com/${forge.owner}.png"
+                ForgeKind.CODEBERG, ForgeKind.GITEA -> "${forge.baseUrl}/${forge.owner}.png"
+                ForgeKind.GITLAB -> "${forge.baseUrl}/${forge.owner.substringBefore('/')}.png"
+            }
+            holder.repoIcon.load(avatarUrl)
         } else {
             holder.repoIcon.load(repository.address + "/icons/icon.png") {
                 authentication(repository.authentication)

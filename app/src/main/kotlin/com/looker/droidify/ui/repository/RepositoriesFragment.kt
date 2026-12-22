@@ -8,7 +8,6 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.LinearLayoutManager
-import com.google.android.material.snackbar.Snackbar
 import com.looker.droidify.R
 import com.looker.droidify.model.Repository
 import com.looker.droidify.database.CursorOwner
@@ -21,8 +20,6 @@ import com.looker.droidify.utility.common.extension.systemBarsMargin
 import com.looker.droidify.utility.common.extension.systemBarsPadding
 import com.looker.droidify.utility.extension.mainActivity
 import com.looker.droidify.widget.addDivider
-import io.github.g00fy2.quickie.QRResult
-import io.github.g00fy2.quickie.ScanQRCode
 
 class RepositoriesFragment : ScreenFragment(), CursorOwner.Callback {
 
@@ -49,40 +46,10 @@ class RepositoriesFragment : ScreenFragment(), CursorOwner.Callback {
         },
     )
 
-    private val scanQrCodeLauncher = registerForActivityResult(ScanQRCode()) { result ->
-        when (result) {
-            is QRResult.QRSuccess -> {
-                val content = result.content.rawValue?.trim().orEmpty()
-                if (content.isEmpty()) {
-                    Snackbar
-                        .make(
-                            requireView(),
-                            R.string.invalid_address,
-                            Snackbar.LENGTH_SHORT,
-                        ).show()
-                    return@registerForActivityResult
-                }
-                mainActivity.navigateAddRepository(repoAddress = content)
-            }
-
-            is QRResult.QRUserCanceled -> Unit
-            is QRResult.QRMissingPermission -> {
-                Snackbar.make(
-                    requireView(),
-                    R.string.qr_camera_permission_required,
-                    Snackbar.LENGTH_LONG,
-                ).show()
-            }
-
-            is QRResult.QRError -> {
-                Snackbar.make(
-                    requireView(),
-                    R.string.qr_scan_failed,
-                    Snackbar.LENGTH_SHORT,
-                ).show()
-            }
-        }
-    }
+    private val scanQrCodeLauncher = registerRepoQrScanner(
+        getAnchorView = { requireView() },
+        getSyncBinder = { syncConnection.binder },
+    )
 
     override fun onCreateView(
         inflater: LayoutInflater,

@@ -4,24 +4,25 @@ import android.os.Bundle
 import com.looker.droidify.utility.common.checkLocalNetworkPermission
 import com.looker.droidify.utility.common.registerLocalNetworkPermissionLauncher
 import android.text.SpannableStringBuilder
-import android.text.format.DateUtils
 import android.text.style.ForegroundColorSpan
 import android.text.style.TypefaceSpan
 import android.view.LayoutInflater
+import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
-import android.widget.LinearLayout
 import androidx.core.widget.NestedScrollView
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.looker.droidify.R
 import com.looker.droidify.databinding.RepositoryPageBinding
 import com.looker.droidify.model.Repository
 import com.looker.droidify.ui.Message
 import com.looker.droidify.ui.MessageDialog
 import com.looker.droidify.ui.ScreenFragment
 import com.looker.droidify.utility.common.extension.getColorFromAttr
+import com.looker.droidify.utility.common.extension.getMutatedIcon
 import com.looker.droidify.utility.common.extension.systemBarsPadding
 import com.looker.droidify.utility.DateFormatter
 import com.looker.droidify.utility.RepoSyncErrorManager
@@ -29,7 +30,6 @@ import com.looker.droidify.utility.extension.mainActivity
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import java.util.Date
 import java.util.Locale
 import com.google.android.material.R as MaterialR
 import com.looker.droidify.R.string as stringRes
@@ -62,7 +62,7 @@ class RepositoryFragment() : ScreenFragment() {
         arguments = Bundle().apply { putLong(RepositoryViewModel.ARG_REPO_ID, repositoryId) }
     }
 
-    private var layout: LinearLayout? = null
+    private var shareQrMenuItem: MenuItem? = null
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -74,6 +74,16 @@ class RepositoryFragment() : ScreenFragment() {
         viewModel.bindService(requireContext())
         mainActivity.onToolbarCreated(toolbar)
         toolbar.title = getString(stringRes.repository)
+        shareQrMenuItem = toolbar.menu.add(stringRes.share_repository_qr)
+            .setIcon(toolbar.context.getMutatedIcon(R.drawable.qr_code))
+            .setShowAsActionFlags(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            .setOnMenuItemClickListener {
+                val repo = viewModel.state.value.repo ?: return@setOnMenuItemClickListener false
+                ShareRepositoryQrDialog.newInstance(repo.id)
+                    .show(childFragmentManager, ShareRepositoryQrDialog.TAG)
+                true
+            }
+        shareQrMenuItem?.isVisible = false
         val scroll = NestedScrollView(binding.root.context)
         scroll.addView(binding.root)
         scroll.systemBarsPadding()
@@ -91,11 +101,12 @@ class RepositoryFragment() : ScreenFragment() {
     override fun onDestroyView() {
         super.onDestroyView()
 
-        layout = null
+        shareQrMenuItem = null
         viewModel.unbindService(requireContext())
     }
 
     private fun setupView(repository: Repository?, appCount: Int) {
+        shareQrMenuItem?.isVisible = repository != null
         with(binding) {
             address.title.setText(stringRes.address)
             if (repository == null) {

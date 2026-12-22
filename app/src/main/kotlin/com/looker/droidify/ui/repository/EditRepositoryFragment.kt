@@ -4,12 +4,10 @@ import android.os.Bundle
 import com.looker.droidify.utility.common.checkLocalNetworkPermission
 import com.looker.droidify.utility.common.registerLocalNetworkPermissionLauncher
 import android.text.Selection
-import android.util.Base64
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import androidx.appcompat.app.AlertDialog
-import androidx.core.net.toUri
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.DialogFragment
@@ -19,6 +17,7 @@ import com.google.android.material.snackbar.Snackbar
 import com.looker.droidify.R
 import com.looker.droidify.database.Database
 import com.looker.droidify.databinding.EditRepositoryBinding
+import com.looker.droidify.github.probeSelfHostedForge
 import com.looker.droidify.model.Repository
 import com.looker.droidify.network.Downloader
 import com.looker.droidify.network.NetworkResponse
@@ -28,18 +27,15 @@ import com.looker.droidify.service.SyncService
 import com.looker.droidify.ui.Message
 import com.looker.droidify.ui.MessageDialog
 import com.looker.droidify.ui.ScreenFragment
+import com.looker.droidify.utility.RepoQrCodec
 import com.looker.droidify.utility.common.extension.clipboardManager
 import com.looker.droidify.utility.common.extension.exceptCancellation
-import com.looker.droidify.utility.common.extension.get
 import com.looker.droidify.utility.common.extension.getMutatedIcon
 import com.looker.droidify.utility.common.nullIfEmpty
 import com.looker.droidify.utility.extension.mainActivity
 import dagger.hilt.android.AndroidEntryPoint
 import java.net.URI
 import java.net.URISyntaxException
-import java.net.URL
-import java.net.URLDecoder
-import java.nio.charset.Charset
 import java.util.*
 import javax.inject.Inject
 import kotlin.math.min
@@ -181,9 +177,18 @@ class EditRepositoryFragment() : ScreenFragment() {
                     context?.clipboardManager?.primaryClip?.takeIf { it.itemCount > 0 }
                         ?.getItemAt(0)?.text?.toString().orEmpty()
                 }
-                val (addressText, fingerprintText) = parseRepoUrl(text)
-                binding.address.setText(addressText)
-                binding.fingerprint.setText(fingerprintText)
+                val decoded = RepoQrCodec.decode(text)
+                if (decoded != null) {
+                    binding.address.setText(decoded.address)
+                    binding.fingerprint.setText(decoded.fingerprint)
+                    val authPair = RepoQrCodec.parseBasicAuth(decoded.authentication)
+                    if (authPair != null) {
+                        binding.authSwitch.isChecked = true
+                        binding.authFields.isVisible = true
+                        binding.username.setText(authPair.first)
+                        binding.password.setText(authPair.second)
+                    }
+                }
             } else {
                 binding.address.setText(repository.address)
                 val mirrors = repository.mirrors.map { it.withoutKnownPath }
@@ -198,30 +203,12 @@ class EditRepositoryFragment() : ScreenFragment() {
                     }
                 }
                 binding.fingerprint.setText(repository.fingerprint)
-                val (usernameText, passwordText) = repository.authentication.nullIfEmpty()
-                    ?.let { if (it.startsWith("Basic ")) it.substring(6) else null }?.let {
-                        try {
-                            Base64.decode(it, Base64.NO_WRAP).toString(Charset.defaultCharset())
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                            null
-                        }
-                    }?.let {
-                        val index = it.indexOf(':')
-                        if (index >= 0) {
-                            Pair(
-                                it.substring(0, index),
-                                it.substring(index + 1),
-                            )
-                        } else {
-                            null
-                        }
-                    } ?: Pair(null, null)
-                val hasAuth = !usernameText.isNullOrEmpty() && !passwordText.isNullOrEmpty()
+                val authPair = RepoQrCodec.parseBasicAuth(repository.authentication)
+                val hasAuth = authPair != null
                 binding.authSwitch.isChecked = hasAuth
                 binding.authFields.isVisible = hasAuth
-                binding.username.setText(usernameText)
-                binding.password.setText(passwordText)
+                binding.username.setText(authPair?.first)
+                binding.password.setText(authPair?.second)
             }
         }
 
@@ -247,7 +234,7 @@ class EditRepositoryFragment() : ScreenFragment() {
             val list = Database.RepositoryAdapter.getAll()
             takenAddresses = list.asSequence().filter { it.id != repoId }
                 .flatMap { (it.mirrors + it.address).asSequence() }
-                .map { it.withoutKnownPath }
+                .map { RepoQrCodec.normalizedRepoKey(it) }
                 .toSet()
             invalidateAddress()
         }
@@ -275,10 +262,16 @@ class EditRepositoryFragment() : ScreenFragment() {
     }
 
     private fun invalidateAddress(addressText: String) {
+        if (addressText.isBlank()) {
+            addressError = true
+            binding.address.error = null
+            invalidateState()
+            return
+        }
         val normalizedAddress = normalizeAddress(addressText)
-            ?.let { Repository.normalizeGitHubAddress(it) ?: it }
+            ?.let { Repository.normalizeExternalForgeAddress(it) ?: it }
         val addressErrorResId = if (normalizedAddress != null) {
-            if (normalizedAddress.withoutKnownPath in takenAddresses) {
+            if (RepoQrCodec.normalizedRepoKey(normalizedAddress) in takenAddresses) {
                 stringRes.already_exists
             } else {
                 null
@@ -287,7 +280,7 @@ class EditRepositoryFragment() : ScreenFragment() {
             stringRes.invalid_address
         }
         addressError = addressErrorResId != null
-        addressErrorResId?.let { binding.address.error = getString(it) }
+        binding.address.error = addressErrorResId?.let { getString(it) }
         invalidateState()
     }
 
@@ -371,29 +364,6 @@ class EditRepositoryFragment() : ScreenFragment() {
         }
     }
 
-    private fun parseRepoUrl(text: String): Pair<String?, String?> {
-        return try {
-            val uri = URL(text).toString().toUri()
-            val repoUri = if (uri.host?.contains("fdroid.link") == true && uri.fragment != null) {
-                val decodedFragment = URLDecoder.decode(uri.fragment, "UTF-8")
-                URL(decodedFragment).toString().toUri()
-            } else {
-                uri
-            }
-            val fingerprint = repoUri["fingerprint"]?.nullIfEmpty()
-                ?: repoUri["FINGERPRINT"]?.nullIfEmpty()
-            val address = repoUri.buildUpon()
-                .path(repoUri.path?.pathCropped)
-                .query(null)
-                .fragment(null)
-                .build()
-                .toString()
-            Pair(address, fingerprint)
-        } catch (_: Exception) {
-            Pair(null, null)
-        }
-    }
-
     private fun setMirror(address: String) {
         binding.address.setText(address)
     }
@@ -417,31 +387,34 @@ class EditRepositoryFragment() : ScreenFragment() {
             failedAddressCheck()
             return
         }
-        // GitHub sources: no index to probe, no fingerprint and no credentials to send
-        val gitHubAddress = Repository.normalizeGitHubAddress(address)
-        if (gitHubAddress != null) {
-            onSaveRepositoryProceedInvalidate(gitHubAddress, "", "")
+        // External forge sources: no index to probe, no fingerprint and no credentials to send
+        val externalForge = Repository.externalForgeOf(address)
+        if (externalForge != null) {
+            onSaveRepositoryProceedInvalidate(externalForge.storableAddress, "", "")
             return
         }
         val fingerprint = binding.fingerprint.text.toString().replace(" ", "")
         val username = binding.username.text.toString().nullIfEmpty()
         val password = binding.password.text.toString().nullIfEmpty()
         val authentication = if (username != null && password != null) {
-            "Basic " + Base64.encodeToString(
-                "$username:$password".toByteArray(Charset.defaultCharset()),
-                Base64.NO_WRAP,
-            )
+            RepoQrCodec.encodeBasicAuth(username, password)
         } else ""
 
         if (check) {
             checkJob = viewLifecycleOwner.lifecycleScope.launch(Dispatchers.Main) {
-                val resultAddress = try {
+                var failedShown = false
+                val probeResult = try {
                     checkAddress(address, authentication)
                 } catch (e: Exception) {
                     e.exceptCancellation()
+                    failedShown = true
                     failedAddressCheck()
                     null
+                } finally {
+                    checkInProgress = false
                 }
+                val resultAddress = probeResult?.first
+                val isDetectedForge = probeResult?.second == true
                 val allow = resultAddress == address || run {
                     if (resultAddress == null) return@run false
                     binding.address.setText(resultAddress)
@@ -450,14 +423,17 @@ class EditRepositoryFragment() : ScreenFragment() {
                 }
                 if (allow && resultAddress != null) {
                     onSaveRepositoryProceedInvalidate(
-                        resultAddress,
-                        fingerprint,
-                        authentication,
+                        address = resultAddress,
+                        fingerprint = if (isDetectedForge) "" else fingerprint,
+                        authentication = if (isDetectedForge) "" else authentication,
                     )
                 } else {
-                    invalidateState()
+                    if (resultAddress == null && !failedShown) {
+                        failedAddressCheck()
+                    } else {
+                        invalidateState()
+                    }
                 }
-                invalidateState()
             }
         } else {
             onSaveRepositoryProceedInvalidate(address, fingerprint, authentication)
@@ -467,7 +443,7 @@ class EditRepositoryFragment() : ScreenFragment() {
     private suspend fun checkAddress(
         rawAddress: String,
         authentication: String,
-    ): String? = coroutineScope {
+    ): Pair<String, Boolean>? = coroutineScope {
         checkInProgress = true
         invalidateState()
         val candidates = linkedSetOf<String>()
@@ -496,7 +472,11 @@ class EditRepositoryFragment() : ScreenFragment() {
                 url = "$address/index-v1.jar",
                 headers = { authentication(authentication) },
             )
-            if (response is NetworkResponse.Success) return@coroutineScope address
+            if (response is NetworkResponse.Success) return@coroutineScope address to false
+        }
+        val detectedForge = probeSelfHostedForge(downloader, rawAddress, context?.cacheDir)
+        if (detectedForge != null) {
+            return@coroutineScope detectedForge.storableAddress to true
         }
         null
     }

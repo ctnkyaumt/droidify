@@ -44,6 +44,7 @@ import com.looker.droidify.service.Connection
 import com.looker.droidify.service.SyncService
 import com.looker.droidify.ui.ScreenFragment
 import com.looker.droidify.ui.appList.AppListFragment
+import com.looker.droidify.ui.repository.registerRepoQrScanner
 import com.looker.droidify.utility.AnimationHelper
 import com.looker.droidify.utility.common.device.Huawei
 import com.looker.droidify.utility.common.extension.dp
@@ -130,6 +131,11 @@ class TabsFragment : ScreenFragment() {
                 updateUpdateNotificationBlocker(source)
             }
         },
+    )
+
+    private val repoQrScanner = registerRepoQrScanner(
+        getAnchorView = { tabsBinding.root },
+        getSyncBinder = { syncConnection.binder },
     )
 
     private var sectionsAnimator: ValueAnimator? = null
@@ -243,6 +249,13 @@ class TabsFragment : ScreenFragment() {
             add(1, 0, 0, stringRes.repositories)
                 .setOnMenuItemClickListener {
                     view.post { mainActivity.navigateRepositories() }
+                    true
+                }
+
+            add(1, 0, 0, stringRes.scan_repository_qr)
+                .setIcon(toolbar.context.getMutatedIcon(R.drawable.qr_code))
+                .setOnMenuItemClickListener {
+                    repoQrScanner.launch(null)
                     true
                 }
 
