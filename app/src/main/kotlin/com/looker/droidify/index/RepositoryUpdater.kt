@@ -98,7 +98,7 @@ object RepositoryUpdater {
         repository: Repository,
         unstable: Boolean,
         callback: (Stage, Long, Long?) -> Unit,
-    ): Result<Boolean> = if (repository.gitHubSlug != null) {
+    ): Result<Boolean> = if (repository.isExternalForge) {
         GitHubRepositoryUpdater.update(
             context = context,
             downloader = downloader,
