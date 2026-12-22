@@ -153,7 +153,12 @@ internal class OkHttpDownloader(
 
 internal fun Response.asNetworkResponse(): NetworkResponse =
     if (isSuccessful || code == HTTP_NOT_MODIFIED) {
-        NetworkResponse.Success(code, headers.getDate("Last-Modified"), header("ETag"))
+        NetworkResponse.Success(
+            statusCode = code,
+            lastModified = headers.getDate("Last-Modified"),
+            etag = header("ETag"),
+            contentLength = header("Content-Length")?.toLongOrNull()?.takeIf { it >= 0L },
+        )
     } else {
         NetworkResponse.Error.Http(code)
     }

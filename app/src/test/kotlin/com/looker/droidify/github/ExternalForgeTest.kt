@@ -135,7 +135,7 @@ class ExternalForgeTest {
         val cb = ExternalForge(ForgeKind.CODEBERG, "https://codeberg.org", "org", "app")
         assertEquals("https://codeberg.org/api/v1/repos/org/app/releases?limit=15", ExternalForgeApi.releasesUrl(cb))
         assertEquals(
-            "https://codeberg.org/api/v1/repos/org/app/raw/branch/main/res/ic_launcher.xml",
+            "https://codeberg.org/api/v1/repos/org/app/raw/res/ic_launcher.xml?ref=main",
             ExternalForgeApi.rawFileUrl(cb, "main", "res/ic_launcher.xml"),
         )
     }

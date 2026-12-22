@@ -104,7 +104,7 @@ object GitHubRepositoryUpdater {
                 val resolvedAsset = if (asset.size > 0L) {
                     asset
                 } else {
-                    val probedSize = probeContentLength(asset.downloadUrl) ?: 0L
+                    val probedSize = probeContentLength(downloader, asset.downloadUrl) ?: 0L
                     if (probedSize > 0L) asset.copy(size = probedSize) else asset
                 }
                 resolvedAssetMap[asset.downloadUrl] = resolvedAsset
@@ -523,11 +523,22 @@ object GitHubRepositoryUpdater {
 
     /**
      * Probes the byte size of an asset whose release API omits file size (e.g. GitLab link assets).
-     * Uses `HttpURLConnection` because `NetworkResponse.Success` does not currently expose `Content-Length`.
+     * Tries [Downloader.headCall] first so requests honor the app's proxy settings, then falls back
+     * to a direct `HttpURLConnection` HEAD / 1-byte Range probe if needed.
      */
-    private fun probeContentLength(url: String): Long? {
+    private suspend fun probeContentLength(downloader: Downloader, url: String): Long? {
         if (!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) {
             return null
+        }
+        try {
+            val response = downloader.headCall(url)
+            if (response is NetworkResponse.Success && response.statusCode in 200..299) {
+                response.contentLength?.takeIf { it > 0L }?.let { return it }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Fall through to HttpURLConnection HEAD / 1-byte Range probe
         }
         var connection: HttpURLConnection? = null
         try {

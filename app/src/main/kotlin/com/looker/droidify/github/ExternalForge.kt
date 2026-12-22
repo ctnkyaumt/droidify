@@ -46,6 +46,13 @@ data class ExternalForge(
 
     val canonicalUrl: String get() = "$baseUrl/$owner/$repo"
 
+    /**
+     * Address persisted in `Repository.address` so [parse] continues to recognize a probed
+     * self-hosted forge on arbitrary hostnames during subsequent syncs.
+     */
+    val storableAddress: String
+        get() = if (parse(canonicalUrl) != null) canonicalUrl else releasesWebUrl
+
     val releasesWebUrl: String
         get() = if (kind == ForgeKind.GITLAB) "$canonicalUrl/-/releases" else "$canonicalUrl/releases"
 

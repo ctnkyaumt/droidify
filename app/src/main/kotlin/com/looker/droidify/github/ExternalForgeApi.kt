@@ -66,7 +66,7 @@ object ExternalForgeApi {
                 "${forge.baseUrl}/api/v4/projects/${gitlabProjectPath(forge.owner, forge.repo)}" +
                     "/repository/files/${cleanPath.urlPathSegment()}/raw?ref=${ref.urlPathSegment()}"
             ForgeKind.CODEBERG, ForgeKind.GITEA ->
-                "${forge.baseUrl}/api/v1/repos/${forgeRepoPath(forge.owner, forge.repo)}/raw/branch/${encodeFilePath(ref)}/${encodeFilePath(cleanPath)}"
+                "${forge.baseUrl}/api/v1/repos/${forgeRepoPath(forge.owner, forge.repo)}/raw/${encodeFilePath(cleanPath)}?ref=${ref.urlPathSegment()}"
         }
     }
 

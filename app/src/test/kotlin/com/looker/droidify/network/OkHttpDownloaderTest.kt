@@ -54,6 +54,7 @@ class OkHttpDownloaderTest {
     fun `head call success`() = runTest {
         val response = downloader.headCall(url("/success"))
         assertIs<NetworkResponse.Success>(response)
+        assertEquals(7L, response.contentLength)
     }
 
     @Test

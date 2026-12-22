@@ -21,5 +21,6 @@ sealed interface NetworkResponse {
         val statusCode: Int,
         val lastModified: Date?,
         val etag: String?,
+        val contentLength: Long? = null,
     ) : NetworkResponse
 }
