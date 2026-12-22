@@ -113,6 +113,7 @@ dependencies {
     implementation(libs.image.viewer)
     implementation(libs.bundles.coil)
     implementation(libs.quickie.foss)
+    implementation(libs.zxing.core)
     // Required for QuickieFOSS
     coreLibraryDesugaring(libs.desugar.jdk.libs)
 

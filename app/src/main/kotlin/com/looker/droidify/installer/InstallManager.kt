@@ -4,8 +4,8 @@ import android.content.Context
 import android.util.Log
 import com.looker.droidify.data.model.PackageName
 import com.looker.droidify.database.Database
+import com.looker.droidify.datastore.Settings
 import com.looker.droidify.datastore.SettingsRepository
-import com.looker.droidify.datastore.get
 import com.looker.droidify.datastore.model.InstallerType
 import com.looker.droidify.installer.installers.Installer
 import com.looker.droidify.installer.installers.LegacyInstaller
@@ -29,15 +29,15 @@ import com.looker.droidify.utility.notifications.removeInstallNotification
 import com.looker.droidify.utility.notifications.updatesAvailableNotification
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.consumeEach
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
+import kotlin.time.Duration.Companion.seconds
 
 class InstallManager(
     private val context: Context,
@@ -49,9 +49,6 @@ class InstallManager(
 
     val state = MutableStateFlow<Map<PackageName, InstallState>>(emptyMap())
 
-    private val skipSignature = settingsRepository.get { ignoreSignature }
-    private val installerPreference = settingsRepository.get { installerType }
-    private val deleteApkPreference = settingsRepository.get { deleteApkOnInstall }
     private val notificationManager by lazy { context.notificationManager }
 
     suspend operator fun invoke() = coroutineScope {
@@ -99,8 +96,9 @@ class InstallManager(
                             state = InstallState.Installing,
                         ),
                     )
+                    val settings = settingsRepository.getInitial()
                     val installer = try {
-                        currentInstaller()
+                        currentInstaller(settings)
                     } catch (e: Exception) {
                         Log.e("InstallManager", "Failed to initialize installer", e)
                         null
@@ -110,24 +108,27 @@ class InstallManager(
                         showFailedNotification(item, context.getString(com.looker.droidify.R.string.unknown_error_DESC))
                         InstallState.Failed
                     } else {
-                        try {
-                            withTimeout(INSTALL_TIMEOUT) {
-                                installer.install(item)
+                        when (
+                            val outcome = safeInstallOutcome(INSTALL_TIMEOUT) {
+                                withContext(Dispatchers.IO) { installer.install(item) }
                             }
-                        } catch (e: TimeoutCancellationException) {
-                            Log.e("InstallManager", "Install timed out for ${item.packageName.name}", e)
-                            showFailedNotification(item, context.getString(com.looker.droidify.R.string.install_timed_out))
-                            InstallState.Failed
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            Log.e(
-                                "InstallManager",
-                                "Install failed for ${item.packageName.name}",
-                                e,
-                            )
-                            showFailedNotification(item, context.getString(com.looker.droidify.R.string.unknown_error_DESC))
-                            InstallState.Failed
+                        ) {
+                            is SafeInstallOutcome.Completed -> outcome.state
+                            SafeInstallOutcome.TimedOut -> {
+                                Log.e("InstallManager", "Install timed out for ${item.packageName.name}")
+                                showFailedNotification(item, context.getString(com.looker.droidify.R.string.install_timed_out))
+                                InstallState.Failed
+                            }
+
+                            is SafeInstallOutcome.Error -> {
+                                Log.e(
+                                    "InstallManager",
+                                    "Install failed for ${item.packageName.name}",
+                                    outcome.throwable,
+                                )
+                                showFailedNotification(item, context.getString(com.looker.droidify.R.string.unknown_error_DESC))
+                                InstallState.Failed
+                            }
                         }
                     }
 
@@ -137,7 +138,7 @@ class InstallManager(
                         FailedUpdateTracker.recordFailure(item.packageName.name, item.versionCode)
                     }
                     if (result == InstallState.Installed && installer !is LegacyInstaller) {
-                        if (deleteApkPreference.first()) {
+                        if (settings.deleteApkOnInstall) {
                             val apkFile = Cache.getReleaseFile(context, item.installFileName)
                             if (apkFile.exists()) {
                                 apkFile.delete()
@@ -145,7 +146,7 @@ class InstallManager(
                         }
                     }
                     if (SyncService.autoUpdating) {
-                        val updates = Database.ProductAdapter.getUpdates(skipSignature.first())
+                        val updates = Database.ProductAdapter.getUpdates(settings.ignoreSignature)
                         when {
                             updates.isEmpty() -> {
                                 SyncService.autoUpdating = false
@@ -186,13 +187,14 @@ class InstallManager(
     }
 
     companion object {
-        private const val INSTALL_TIMEOUT = 180_000L
+        private val INSTALL_TIMEOUT = 180.seconds
     }
 
     private fun CoroutineScope.uninstaller() = launch {
         uninstallItems.consumeEach {
             try {
-                currentInstaller().uninstall(it)
+                val settings = settingsRepository.getInitial()
+                withContext(Dispatchers.IO) { currentInstaller(settings).uninstall(it) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -205,9 +207,9 @@ class InstallManager(
         }
     }
 
-    private suspend fun currentInstaller(): Installer =
-        when (installerPreference.first()) {
-            InstallerType.LEGACY -> LegacyInstaller(context, settingsRepository)
+    private fun currentInstaller(settings: Settings): Installer =
+        when (settings.installerType) {
+            InstallerType.LEGACY -> LegacyInstaller(context, settings.legacyInstallerComponent)
             InstallerType.SESSION -> SessionInstaller(context)
             InstallerType.SHIZUKU -> ShizukuInstaller(context)
             InstallerType.ROOT -> RootInstaller(context)

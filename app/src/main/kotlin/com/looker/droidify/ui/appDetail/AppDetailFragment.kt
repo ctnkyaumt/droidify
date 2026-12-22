@@ -122,7 +122,7 @@ class AppDetailFragment() : ScreenFragment(), AppDetailAdapter.Callbacks {
     private val downloadConnection = Connection(
         serviceClass = DownloadService::class.java,
         onBind = { _, binder ->
-            lifecycleScope.launch {
+            viewLifecycleOwner.lifecycleScope.launch {
                 binder.downloadState.collect(::updateDownloadState)
             }
         },
@@ -175,11 +175,16 @@ class AppDetailFragment() : ScreenFragment(), AppDetailAdapter.Callbacks {
             repeatOnLifecycle(Lifecycle.State.CREATED) {
                 launch {
                     viewModel.state.collectLatest { state ->
-                        products = state.products.mapNotNull { product ->
+                        val rawProducts = state.products.mapNotNull { product ->
                             val requiredRepo = state.repos.find { it.id == product.repositoryId }
                             requiredRepo?.let { product to it }
                         }
                         preferredRepositoryId = state.preference.preferredRepositoryId
+                        products = UpdateResolver.orderCandidates(
+                            rawProducts,
+                            state.installedItem,
+                            preferredRepositoryId,
+                        )
                         note = state.preference.note
                         layoutManagerState?.let {
                             recyclerView?.layoutManager!!.onRestoreInstanceState(it)
@@ -363,10 +368,10 @@ class AppDetailFragment() : ScreenFragment(), AppDetailAdapter.Callbacks {
         isActionVisible: Boolean = (recyclerView?.layoutManager as LinearLayoutManager)
             .findFirstVisibleItemPosition() == 0,
     ) {
-        toolbar.title = if (isActionVisible) {
-            getString(stringRes.application)
-        } else {
+        toolbar.title = if (!isActionVisible) {
             products.firstOrNull()?.first?.name ?: getString(stringRes.application)
+        } else {
+            null
         }
         val (actions, primaryAction) = actions
         val displayActions = actions.updateAsMutable {
@@ -683,7 +688,10 @@ class AppDetailFragment() : ScreenFragment(), AppDetailAdapter.Callbacks {
     }
 
     private fun queueReleaseInstall(release: Release, installedItem: InstalledItem?) {
-        val productRepository = products.firstOrNull { (product, _) ->
+        val suggested = products.findSuggested(installedItem, preferredRepositoryId)
+        val productRepository = suggested?.takeIf { (product, _) ->
+            product.releases.any { it == release }
+        } ?: products.firstOrNull { (product, _) ->
             product.releases.any { it == release }
         }
         if (productRepository != null) {

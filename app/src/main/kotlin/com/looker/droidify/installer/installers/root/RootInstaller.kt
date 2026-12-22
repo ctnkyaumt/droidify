@@ -15,8 +15,7 @@ import com.looker.droidify.utility.common.extension.notificationManager
 import com.looker.droidify.utility.notifications.createInstallNotification
 import com.looker.droidify.utility.notifications.installNotification
 import com.topjohnwu.superuser.Shell
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
 
 class RootInstaller(private val context: Context) : Installer {
 
@@ -29,49 +28,46 @@ class RootInstaller(private val context: Context) : Installer {
             return InstallState.Failed
         }
 
-        return suspendCancellableCoroutine { cont ->
-            try {
-                val releaseFile = Cache.getReleaseFile(context, installItem.installFileName)
-                if (!releaseFile.exists() || releaseFile.length() == 0L) {
-                    showFailedNotification(installItem, context.getString(R.string.unknown_error_DESC))
-                    if (cont.isActive) cont.resume(InstallState.Failed)
-                    return@suspendCancellableCoroutine
-                }
-
-                val user = currentUser()
-                val installCommand = INSTALL_COMMAND.format(
-                    releaseFile.absolutePath,
-                    user,
-                    context.packageName,
-                    releaseFile.length(),
-                )
-
-                Shell.cmd(installCommand).submit { shellResult ->
-                    val result = if (shellResult.isSuccess) {
-                        InstallState.Installed
-                    } else {
-                        val out = shellResult.out.joinToString("\n")
-                        val isRootRevoked = !runCatching { isMagiskGranted() }.getOrDefault(false) ||
-                            out.contains("Permission denied", ignoreCase = true)
-                        val errorDesc = when {
-                            isRootRevoked -> context.getString(R.string.error_root_not_available)
-                            out.contains("INSTALL_FAILED_INSUFFICIENT_STORAGE", ignoreCase = true) ->
-                                context.getString(R.string.insufficient_storage_DESC)
-                            out.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE", ignoreCase = true) ||
-                                out.contains("signatures do not match", ignoreCase = true) ->
-                                context.getString(R.string.incompatible_signature_DESC)
-                            out.isNotBlank() -> out
-                            else -> context.getString(R.string.unknown_error_DESC)
-                        }
-                        showFailedNotification(installItem, errorDesc)
-                        InstallState.Failed
-                    }
-                    if (cont.isActive) cont.resume(result)
-                }
-            } catch (e: Exception) {
-                showFailedNotification(installItem, context.getString(R.string.error_root_not_available))
-                if (cont.isActive) cont.resume(InstallState.Failed)
+        return try {
+            val releaseFile = Cache.getReleaseFile(context, installItem.installFileName)
+            if (!releaseFile.exists() || releaseFile.length() == 0L) {
+                showFailedNotification(installItem, context.getString(R.string.unknown_error_DESC))
+                return InstallState.Failed
             }
+
+            val user = currentUser()
+            val installCommand = INSTALL_COMMAND.format(
+                releaseFile.absolutePath,
+                user,
+                context.packageName,
+                releaseFile.length(),
+            )
+
+            val shellResult = Shell.cmd(installCommand).exec()
+            if (shellResult.isSuccess) {
+                InstallState.Installed
+            } else {
+                val out = shellResult.out.joinToString("\n")
+                val isRootRevoked = !runCatching { isMagiskGranted() }.getOrDefault(false) ||
+                    out.contains("Permission denied", ignoreCase = true)
+                val errorDesc = when {
+                    isRootRevoked -> context.getString(R.string.error_root_not_available)
+                    out.contains("INSTALL_FAILED_INSUFFICIENT_STORAGE", ignoreCase = true) ->
+                        context.getString(R.string.insufficient_storage_DESC)
+                    out.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE", ignoreCase = true) ||
+                        out.contains("signatures do not match", ignoreCase = true) ->
+                        context.getString(R.string.incompatible_signature_DESC)
+                    out.isNotBlank() -> out
+                    else -> context.getString(R.string.unknown_error_DESC)
+                }
+                showFailedNotification(installItem, errorDesc)
+                InstallState.Failed
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            showFailedNotification(installItem, context.getString(R.string.error_root_not_available))
+            InstallState.Failed
         }
     }
 

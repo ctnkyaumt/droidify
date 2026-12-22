@@ -3,7 +3,6 @@ package com.looker.droidify.utility.common.cache
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
-import android.content.pm.PackageManager
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
@@ -11,7 +10,8 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.system.Os
-import com.looker.droidify.utility.common.extension.getPackageInfoCompat
+import com.looker.droidify.BuildConfig
+import com.looker.droidify.utility.common.extension.contentUri
 import com.looker.droidify.utility.common.sdkAbove
 import java.io.File
 import java.util.UUID
@@ -30,11 +30,32 @@ object Cache {
     private const val INDEX_DIR = "index"
     private const val TEMP_DIR = "temporary"
 
+    private const val INDEX_MAX_BYTES = 1L shl 30
+    private const val RELEASE_MAX_BYTES = 1L shl 30
+    private const val PARTIAL_MAX_BYTES = 1L shl 29
+    private const val TEMP_MAX_BYTES = 1L shl 28
+
+    /** A file of the cache that belongs to no directory above is left alone until it is this old. */
+    private val UNKNOWN_MIN_AGE = 1.hours
+
     private fun ensureCacheDir(context: Context, name: String): File {
-        return File(
-            context.cacheDir,
-            name,
-        ).apply { isDirectory || mkdirs() || throw RuntimeException() }
+        val dir = File(context.cacheDir, name)
+        if (!dir.isDirectory) {
+            dir.mkdirs()
+            if (!dir.isDirectory) throw RuntimeException("Failed to create cache dir: ${dir.path}")
+        }
+        return dir
+    }
+
+    internal fun resolveInDir(dir: File, name: String): File {
+        require(
+            name.isNotEmpty() &&
+                name != "." &&
+                name != ".." &&
+                !name.contains('/') &&
+                !name.contains('\\'),
+        ) { "Invalid cache file name: $name" }
+        return File(dir, name)
     }
 
     private fun applyOrMode(file: File, mode: Int) {
@@ -57,15 +78,15 @@ object Cache {
     }
 
     fun getIndexFile(context: Context, indexName: String): File {
-        return File(ensureCacheDir(context, INDEX_DIR), indexName)
+        return resolveInDir(ensureCacheDir(context, INDEX_DIR), indexName)
     }
 
     fun getPartialReleaseFile(context: Context, cacheFileName: String): File {
-        return File(ensureCacheDir(context, PARTIAL_DIR), cacheFileName)
+        return resolveInDir(ensureCacheDir(context, PARTIAL_DIR), cacheFileName)
     }
 
     fun getReleaseFile(context: Context, cacheFileName: String): File {
-        return File(ensureCacheDir(context, RELEASE_DIR), cacheFileName).apply {
+        return resolveInDir(ensureCacheDir(context, RELEASE_DIR), cacheFileName).apply {
             sdkAbove(Build.VERSION_CODES.N) {
                 try {
                     // Make readable for package installer
@@ -85,52 +106,54 @@ object Cache {
         }
     }
 
-    fun getReleaseUri(context: Context, cacheFileName: String): Uri {
-        val file = getReleaseFile(context, cacheFileName)
-        val packageInfo = context.packageManager.getPackageInfoCompat(
-            packageName = context.packageName,
-            signatureFlag = PackageManager.GET_PROVIDERS,
-        )
-        val authority =
-            packageInfo?.providers?.find { it.name == Provider::class.java.name }!!.authority
-        return Uri.Builder()
-            .scheme("content")
-            .authority(authority)
-            .encodedPath(file.path.drop(context.cacheDir.path.length))
-            .build()
-    }
+    fun getReleaseUri(context: Context, cacheFileName: String): Uri =
+        getReleaseFile(context, cacheFileName).contentUri(context)
 
     fun getTemporaryFile(context: Context): File {
         return File(ensureCacheDir(context, TEMP_DIR), UUID.randomUUID().toString())
     }
 
+    internal class Limit(
+        val name: String,
+        val maxAge: Duration,
+        val maxBytes: Long = Long.MAX_VALUE,
+    )
+
     suspend fun cleanup(context: Context) = withContext(Dispatchers.IO) {
+        cleanupSync(context)
+    }
+
+    internal fun cleanupSync(context: Context) {
         cleanup(
             context,
-            Pair(IMAGES_DIR, 7.days),
-            Pair(INDEX_DIR, Duration.INFINITE),
-            Pair(PARTIAL_DIR, 1.days),
-            Pair(RELEASE_DIR, 1.days),
-            Pair(TEMP_DIR, 1.hours),
+            Limit(IMAGES_DIR, 7.days),
+            Limit(INDEX_DIR, Duration.INFINITE, INDEX_MAX_BYTES),
+            Limit(PARTIAL_DIR, 1.days, PARTIAL_MAX_BYTES),
+            Limit(RELEASE_DIR, 1.days, RELEASE_MAX_BYTES),
+            Limit(TEMP_DIR, 1.hours, TEMP_MAX_BYTES),
         )
     }
 
-    private fun cleanup(context: Context, vararg dirHours: Pair<String, Duration>) {
-        val knownNames = dirHours.asSequence().map { it.first }.toSet()
+    internal fun cleanup(context: Context, vararg limits: Limit) {
+        val knownNames = limits.asSequence().map { it.name }.toSet()
+        val now = System.currentTimeMillis()
         val files = context.cacheDir.listFiles().orEmpty()
-        files.asSequence().filter { it.name !in knownNames }.forEach {
-            if (it.isDirectory) {
-                cleanupDir(it, Duration.ZERO)
-                it.delete()
-            } else {
-                it.delete()
+        files.asSequence()
+            .filter { it.name !in knownNames && now - it.lastModified() > UNKNOWN_MIN_AGE.inWholeMilliseconds }
+            .forEach {
+                if (it.isDirectory) {
+                    cleanupDir(it, Duration.ZERO)
+                    it.delete()
+                } else {
+                    it.delete()
+                }
             }
-        }
-        dirHours.forEach { (name, duration) ->
-            val file = File(context.cacheDir, name)
+        limits.forEach { limit ->
+            val file = File(context.cacheDir, limit.name)
             if (file.exists()) {
                 if (file.isDirectory) {
-                    cleanupDir(file, duration)
+                    cleanupDir(file, limit.maxAge)
+                    trimToSize(file, limit.maxBytes)
                 } else {
                     file.delete()
                 }
@@ -138,7 +161,22 @@ object Cache {
         }
     }
 
+    /**
+     * Deletes the oldest files under [dir], by last change, until what is left fits in [maxBytes].
+     * The newest file always stays: it is the one being worked on, an APK about to be installed.
+     */
+    internal fun trimToSize(dir: File, maxBytes: Long) {
+        val files = dir.walkTopDown().filter { it.isFile }.sortedBy { it.lastModified() }.toList()
+        var total = files.sumOf { it.length() }
+        for (file in files.dropLast(1)) {
+            if (total <= maxBytes) return
+            val size = file.length()
+            if (file.delete()) total -= size
+        }
+    }
+
     private fun cleanupDir(dir: File, duration: Duration) {
+        if (!duration.isFinite()) return
         dir.listFiles()?.forEach {
             val older = duration <= Duration.ZERO || run {
                 val olderThan = System.currentTimeMillis() / 1000L - duration.inWholeSeconds
@@ -164,18 +202,20 @@ object Cache {
 
     class Provider : ContentProvider() {
         companion object {
+            const val AUTHORITY = "${BuildConfig.APPLICATION_ID}.provider.cache"
             private val defaultColumns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
         }
 
         private fun getFileAndTypeForUri(uri: Uri): Pair<File, String> {
-            return when (uri.pathSegments?.firstOrNull()) {
-                RELEASE_DIR -> Pair(
-                    File(context!!.cacheDir, uri.encodedPath!!),
-                    "application/vnd.android.package-archive",
-                )
-
-                else -> throw SecurityException()
-            }
+            if (uri.pathSegments?.firstOrNull() != RELEASE_DIR) throw SecurityException()
+            val cacheDir = context?.cacheDir ?: throw SecurityException()
+            val path = uri.path ?: throw SecurityException()
+            val file = runCatching { File(cacheDir, path).canonicalFile }.getOrNull()
+                ?: throw SecurityException()
+            val releasesDir = runCatching { File(cacheDir, RELEASE_DIR).canonicalFile }.getOrNull()
+                ?: throw SecurityException()
+            if (file.parentFile != releasesDir) throw SecurityException()
+            return Pair(file, "application/vnd.android.package-archive")
         }
 
         override fun onCreate(): Boolean = true

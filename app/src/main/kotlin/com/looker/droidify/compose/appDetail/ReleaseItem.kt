@@ -36,7 +36,7 @@ import com.looker.droidify.model.Release
 import com.looker.droidify.model.Repository
 import com.looker.droidify.network.DataSize
 import com.looker.droidify.utility.DateFormatter
-import com.looker.droidify.utility.common.sdkName
+import com.looker.droidify.utility.common.sdkLabel
 import com.looker.droidify.utility.extension.android.Android
 import java.util.*
 
@@ -256,8 +256,8 @@ fun ReleaseItem(
                 )
             }
 
-            val targetSDK = sdkName[release.targetSdkVersion] ?: stringResource(R.string.label_unknown_sdk, release.targetSdkVersion)
-            val minSDK = sdkName[release.minSdkVersion] ?: stringResource(R.string.label_unknown_sdk, release.minSdkVersion)
+            val targetSDK = sdkLabel(release.targetSdkVersion)
+            val minSDK = sdkLabel(release.minSdkVersion)
             val sdkVersionText = stringResource(R.string.label_sdk_version, targetSDK, minSDK)
             Text(
                 text = sdkVersionText,

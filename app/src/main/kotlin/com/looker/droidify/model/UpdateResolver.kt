@@ -2,6 +2,15 @@ package com.looker.droidify.model
 
 object UpdateResolver {
 
+    const val OFFICIAL_FDROID_FINGERPRINT =
+        "43238D512C1E5EB2D6569F4A3AFBF5523418B82E0A3ED1552770ABB9A9C9CCAB"
+
+    fun isOfficialFdroid(fingerprint: String?): Boolean =
+        fingerprint.equals(OFFICIAL_FDROID_FINGERPRINT, ignoreCase = true)
+
+    fun isOfficialFdroid(repository: Repository): Boolean =
+        isOfficialFdroid(repository.fingerprint)
+
     /**
      * Checks if [releaseSignature] is compatible with [installedSignatures].
      * Compatible if:
@@ -98,4 +107,41 @@ object UpdateResolver {
         return suggested.versionCode > installedItem.versionCode &&
             isSignatureCompatible(installedItem.signatures, suggested.signature)
     }
+
+    private fun candidateComparator(
+        installedItem: InstalledItem?,
+        preferredRepositoryId: Long,
+    ): Comparator<Pair<Product, Repository>> = compareBy(
+        { (_, repository) ->
+            preferredRepositoryId > 0L && repository.id == preferredRepositoryId
+        },
+        { (product, _) ->
+            val suggested = findSuggestedRelease(product.releases, installedItem)
+            val isSameSignature = installedItem == null ||
+                (suggested != null && isSignatureCompatible(installedItem.signatures, suggested.signature))
+            product.compatible && isSameSignature
+        },
+        { (product, _) -> product.versionCode },
+        { (_, repository) -> isOfficialFdroid(repository) },
+    )
+
+    /**
+     * Picks the winning `(Product, Repository)` candidate across multiple repositories.
+     * When [preferredRepositoryId] > 0 and present, that repository wins. Otherwise prefers
+     * compatible & signature-matched candidates, then highest [Product.versionCode], breaking
+     * ties in favor of the official F-Droid repository ([OFFICIAL_FDROID_FINGERPRINT]).
+     */
+    fun selectPreferredCandidate(
+        candidates: List<Pair<Product, Repository>>,
+        installedItem: InstalledItem?,
+        preferredRepositoryId: Long = 0L,
+    ): Pair<Product, Repository>? =
+        candidates.maxWithOrNull(candidateComparator(installedItem, preferredRepositoryId))
+
+    fun orderCandidates(
+        candidates: List<Pair<Product, Repository>>,
+        installedItem: InstalledItem?,
+        preferredRepositoryId: Long = 0L,
+    ): List<Pair<Product, Repository>> =
+        candidates.sortedWith(candidateComparator(installedItem, preferredRepositoryId).reversed())
 }
