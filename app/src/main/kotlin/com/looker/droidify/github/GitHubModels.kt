@@ -43,6 +43,7 @@ data class GitHubRepoInfo(
     @SerialName("default_branch")
     val defaultBranch: String = "main",
     val avatarUrl: String = "",
+    val projectId: Long? = null,
 )
 
 @Serializable

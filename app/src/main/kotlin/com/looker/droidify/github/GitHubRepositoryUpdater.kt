@@ -72,7 +72,6 @@ object GitHubRepositoryUpdater {
                 // Sync fully once if the app icons were never resolved for this repository
                 entityTag = if (iconCacheFile(context, repository.id).exists()) repository.entityTag else "",
             ) ?: return@withContext Result.Success(false)
-            val rawReleases = ExternalForgeApi.parseReleases(forge, releasesResponse.body)
 
             val info: GitHubRepoInfo? = try {
                 getApi(context, downloader, forge, ExternalForgeApi.repoInfoUrl(forge), "")
@@ -83,6 +82,7 @@ object GitHubRepositoryUpdater {
                 Log.w(TAG, "Could not get details of ${forge.fullPath}", e)
                 null
             }
+            val rawReleases = ExternalForgeApi.parseReleases(forge, releasesResponse.body, info?.projectId)
             val repoInfo = GitHubRepoInfo(
                 name = info?.name?.ifBlank { null } ?: forge.repo,
                 description = info?.description,
@@ -90,6 +90,7 @@ object GitHubRepositoryUpdater {
                 owner = GitHubOwner(info?.owner?.login?.ifBlank { null } ?: forge.owner),
                 defaultBranch = info?.defaultBranch?.ifBlank { null } ?: "main",
                 avatarUrl = info?.avatarUrl.orEmpty().ifBlank { forge.avatarUrl },
+                projectId = info?.projectId,
             )
 
             val deviceAbis = Android.platforms.toList()

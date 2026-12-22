@@ -259,4 +259,69 @@ class ExternalForgeTest {
         assertEquals("https://codeberg.org/avatars/123", info.avatarUrl)
         assertEquals("Freeyourgadget", info.owner?.login)
     }
+
+    @Test
+    fun `resolves gitlab uploads via project id and extracts project id from repo info`() {
+        val forge = ExternalForge(ForgeKind.GITLAB, "https://gitlab.com", "AuroraOSS", "AuroraStore")
+        val infoJson = """
+            {
+              "id": 6922885,
+              "name": "Aurora Store",
+              "description": "An unofficial FOSS client to Google Play",
+              "web_url": "https://gitlab.com/AuroraOSS/AuroraStore",
+              "path_with_namespace": "AuroraOSS/AuroraStore",
+              "default_branch": "master",
+              "avatar_url": "https://gitlab.com/uploads/-/system/project/avatar/6922885/ic_launcher.png"
+            }
+        """.trimIndent()
+        val releaseJson = """
+            [
+              {
+                "tag_name": "4.8.6",
+                "name": "Aurora Store 4.8.6",
+                "upcoming_release": false,
+                "released_at": "2026-11-01T10:00:00Z",
+                "description": "Download [AuroraStore-4.8.6.apk](/uploads/0123456789abcdef0123456789abcdef/AuroraStore-4.8.6.apk)",
+                "assets": {
+                  "links": [
+                    {
+                      "name": "AuroraStore-4.8.6-alt.apk",
+                      "url": "uploads/fedcba9876543210fedcba9876543210/AuroraStore-4.8.6-alt.apk"
+                    },
+                    {
+                      "name": "AuroraStore-4.8.6-direct.apk",
+                      "url": "https://gitlab.com/AuroraOSS/AuroraStore/-/releases/4.8.6",
+                      "direct_asset_url": "/uploads/11112222333344445555666677778888/AuroraStore-4.8.6-direct.apk"
+                    }
+                  ]
+                }
+              }
+            ]
+        """.trimIndent()
+
+        val info = ExternalForgeApi.parseRepoInfo(forge, infoJson)
+        assertEquals(6922885L, info.projectId)
+        assertEquals("AuroraOSS", info.owner?.login)
+
+        val resolved = ExternalForgeApi.parseReleases(forge, releaseJson, projectId = info.projectId)
+        assertEquals(1, resolved.size)
+        assertEquals(
+            listOf(
+                "https://gitlab.com/-/project/6922885/uploads/fedcba9876543210fedcba9876543210/AuroraStore-4.8.6-alt.apk",
+                "https://gitlab.com/-/project/6922885/uploads/11112222333344445555666677778888/AuroraStore-4.8.6-direct.apk",
+                "https://gitlab.com/-/project/6922885/uploads/0123456789abcdef0123456789abcdef/AuroraStore-4.8.6.apk",
+            ),
+            resolved[0].assets.map { it.downloadUrl },
+        )
+
+        val fallback = ExternalForgeApi.parseReleases(forge, releaseJson, projectId = null)
+        assertEquals(
+            listOf(
+                "https://gitlab.com/AuroraOSS/AuroraStore/uploads/fedcba9876543210fedcba9876543210/AuroraStore-4.8.6-alt.apk",
+                "https://gitlab.com/AuroraOSS/AuroraStore/uploads/11112222333344445555666677778888/AuroraStore-4.8.6-direct.apk",
+                "https://gitlab.com/AuroraOSS/AuroraStore/uploads/0123456789abcdef0123456789abcdef/AuroraStore-4.8.6.apk",
+            ),
+            fallback[0].assets.map { it.downloadUrl },
+        )
+    }
 }

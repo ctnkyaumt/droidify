@@ -70,10 +70,10 @@ object ExternalForgeApi {
         }
     }
 
-    fun parseReleases(forge: ExternalForge, json: String): List<GitHubRelease> = when (forge.kind) {
+    fun parseReleases(forge: ExternalForge, json: String, projectId: Long? = null): List<GitHubRelease> = when (forge.kind) {
         ForgeKind.GITHUB -> GitHubReleaseMapper.parseReleases(json)
         ForgeKind.CODEBERG, ForgeKind.GITEA -> parseGiteaReleases(json)
-        ForgeKind.GITLAB -> parseGitLabReleases(forge, json)
+        ForgeKind.GITLAB -> parseGitLabReleases(forge, json, projectId)
     }
 
     fun parseRepoInfo(forge: ExternalForge, json: String): GitHubRepoInfo = when (forge.kind) {
@@ -109,6 +109,7 @@ object ExternalForgeApi {
                 owner = GitHubOwner(ownerName),
                 defaultBranch = raw.defaultBranch?.ifBlank { null } ?: "main",
                 avatarUrl = raw.avatarUrl.orEmpty(),
+                projectId = raw.id,
             )
         }
     }
@@ -127,14 +128,14 @@ object ExternalForgeApi {
                 )
             }
 
-    fun parseGitLabReleases(forge: ExternalForge, json: String): List<GitHubRelease> {
+    fun parseGitLabReleases(forge: ExternalForge, json: String, projectId: Long? = null): List<GitHubRelease> {
         val dtos = JsonParser.decodeFromString(ListSerializer(GitLabReleaseDto.serializer()), json)
         return dtos.map { dto ->
             val assets = mutableListOf<GitHubAsset>()
             val seenUrls = HashSet<String>()
 
             fun addLink(rawLabel: String, rawUrl: String) {
-                val resolvedUrl = resolveGitLabAssetUrl(rawUrl, forge) ?: return
+                val resolvedUrl = resolveGitLabAssetUrl(rawUrl, forge, projectId) ?: return
                 if (!seenUrls.add(resolvedUrl)) return
                 val name = resolveAssetFileName(rawLabel, resolvedUrl)
                 assets += GitHubAsset(
@@ -158,7 +159,7 @@ object ExternalForgeApi {
                 if (startIndex > 0 && description[startIndex - 1] == '!') continue
                 val label = match.groupValues[1]
                 val target = match.groupValues[2]
-                val resolvedUrl = resolveGitLabAssetUrl(target, forge) ?: continue
+                val resolvedUrl = resolveGitLabAssetUrl(target, forge, projectId) ?: continue
                 if (!urlPathEndsWithApk(resolvedUrl)) continue
                 addLink(label, target)
             }
@@ -179,15 +180,26 @@ object ExternalForgeApi {
     fun parseGitLabTreeEntries(json: String): List<GitLabTreeEntryDto> =
         JsonParser.decodeFromString(ListSerializer(GitLabTreeEntryDto.serializer()), json)
 
-    internal fun resolveGitLabAssetUrl(rawUrl: String, forge: ExternalForge): String? {
+    internal fun resolveGitLabAssetUrl(
+        rawUrl: String,
+        forge: ExternalForge,
+        projectId: Long? = null,
+    ): String? {
         val trimmed = rawUrl.trim()
         if (trimmed.isEmpty()) return null
         return when {
             trimmed.startsWith("https://", ignoreCase = true) ||
                 trimmed.startsWith("http://", ignoreCase = true) -> trimmed
-            trimmed.startsWith("/uploads/") -> "${forge.baseUrl}/${forge.fullPath}$trimmed"
+            trimmed.startsWith("/uploads/") || trimmed.startsWith("uploads/") -> {
+                val relativePath = trimmed.trimStart('/')
+                if (projectId != null) {
+                    "${forge.baseUrl}/-/project/$projectId/$relativePath"
+                } else {
+                    "${forge.canonicalUrl}/$relativePath"
+                }
+            }
             trimmed.startsWith("/") -> "${forge.baseUrl}$trimmed"
-            else -> "${forge.baseUrl}/${forge.fullPath}/$trimmed"
+            else -> "${forge.canonicalUrl}/$trimmed"
         }
     }
 
@@ -272,6 +284,7 @@ object ExternalForgeApi {
 
     @Serializable
     private data class GitLabProjectDto(
+        val id: Long? = null,
         val name: String = "",
         val description: String? = null,
         @SerialName("web_url")
