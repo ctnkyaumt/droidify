@@ -20,8 +20,8 @@ android {
     defaultConfig {
         applicationId = "com.looker.droidify"
         minSdk = 23
-        versionName = "1.1.1"
-        versionCode = 1101
+        versionName = "1.2.0"
+        versionCode = 1200
 
         testInstrumentationRunner = "com.looker.droidify.TestRunner"
     }

@@ -1,0 +1,11 @@
+New:
+- Share any repository via QR code (F-Droid, GitHub, GitLab, Codeberg, Gitea/Forgejo) with optional login toggle for private repos
+- Scan repository QR directly from the main three-dots menu to add and sync repositories automatically
+- External sources now support GitLab, Codeberg, and self-hosted Gitea/Forgejo alongside GitHub
+- Remote APK v2/v3 signing certificate verification, full Android 8+ adaptive icon composition, and smarter APK variant matching for external sources
+- Faster parallel multi-segment downloads for large APKs
+
+Fixed:
+- Merged upstream fixes: Android 11 session install package name, en-SHAW locale precedence, foreground service timeout crash, AppDetail lifecycle leak, and dependency updates
+- Hardened cache with path-traversal protection and automatic size caps
+- Unknown Android API levels no longer crash app details; empty address no longer flashes invalid; official F-Droid preferred on version ties; download progress capped at 99% until verified
