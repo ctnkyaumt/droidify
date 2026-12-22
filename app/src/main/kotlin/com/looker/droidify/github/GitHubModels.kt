@@ -29,6 +29,8 @@ data class GitHubAsset(
     val digest: String? = null,
     @SerialName("updated_at")
     val updatedAt: String? = null,
+    @SerialName("created_at")
+    val createdAt: String? = null,
 )
 
 @Serializable
@@ -40,6 +42,7 @@ data class GitHubRepoInfo(
     val owner: GitHubOwner? = null,
     @SerialName("default_branch")
     val defaultBranch: String = "main",
+    val avatarUrl: String = "",
 )
 
 @Serializable
@@ -52,6 +55,8 @@ data class GitHubTreeResponse(
     val sha: String = "",
     val tree: List<GitHubTreeEntry> = emptyList(),
     val truncated: Boolean = false,
+    @SerialName("total_count")
+    val totalCount: Int? = null,
 )
 
 @Serializable

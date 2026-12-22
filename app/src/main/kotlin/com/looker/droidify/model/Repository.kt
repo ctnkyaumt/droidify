@@ -1,6 +1,7 @@
 package com.looker.droidify.model
 
-import java.net.URI
+import com.looker.droidify.github.ExternalForge
+import com.looker.droidify.github.ForgeKind
 import java.net.URL
 
 data class Repository(
@@ -56,6 +57,20 @@ data class Repository(
     fun enable(enabled: Boolean): Repository {
         return copy(enabled = enabled, lastModified = "", entityTag = "")
     }
+
+    /**
+     * Parsed external forge reference (GitHub, GitLab, Codeberg, Gitea/Forgejo) when this
+     * repository is synced from forge releases instead of an F-Droid index.
+     */
+    val externalForge: ExternalForge?
+        get() = externalForgeOf(address)
+
+    /**
+     * Whether this repository is synced from an external forge's releases API instead of an
+     * F-Droid index.
+     */
+    val isExternalForge: Boolean
+        get() = externalForge != null
 
     /**
      * Owner and repository name when this is a "GitHub source", a repository synced from
@@ -423,41 +438,37 @@ data class Repository(
             "https://www.cromite.org/fdroid/repo" to cromiteGitHub.address,
         )
 
-        private const val GITHUB_HOST = "github.com"
-        private val GITHUB_NAME_REGEX = Regex("[A-Za-z0-9_.-]+")
+        /**
+         * Parses [address] as an [ExternalForge] (GitHub, GitLab, Codeberg, Gitea/Forgejo),
+         * returning `null` for F-Droid index repositories and unrecognized hosts.
+         */
+        fun externalForgeOf(address: String): ExternalForge? = ExternalForge.parse(address)
+
+        /**
+         * Whether [address] points at a supported external forge source.
+         */
+        fun isExternalForgeAddress(address: String): Boolean = externalForgeOf(address) != null
+
+        /**
+         * Canonical URL form of an external forge source address.
+         */
+        fun normalizeExternalForgeAddress(address: String): String? =
+            externalForgeOf(address)?.canonicalUrl
 
         /**
          * Owner and repository name of `https://github.com/<owner>/<repo>` addresses
          * (optionally with a trailing `/`, `.git` or `/releases`), `null` for other addresses.
          */
         fun gitHubSlugOf(address: String): Pair<String, String>? {
-            val uri = try {
-                URI(address.trim())
-            } catch (_: Exception) {
-                return null
-            }
-            val scheme = uri.scheme?.lowercase()
-            if (scheme != "https" && scheme != "http") return null
-            val host = uri.host?.lowercase() ?: return null
-            if (host != GITHUB_HOST && host != "www.$GITHUB_HOST") return null
-            val path = uri.path.orEmpty()
-                .trimEnd('/')
-                .removeSuffix("/releases")
-                .trimEnd('/')
-                .removeSuffix(".git")
-                .trim('/')
-            val segments = path.split('/')
-            if (segments.size != 2) return null
-            val (owner, repo) = segments
-            if (!GITHUB_NAME_REGEX.matches(owner) || !GITHUB_NAME_REGEX.matches(repo)) return null
-            return owner to repo
+            val forge = externalForgeOf(address) ?: return null
+            return if (forge.kind == ForgeKind.GITHUB) forge.owner to forge.repo else null
         }
 
         /**
          * Canonical `https://github.com/<owner>/<repo>` form of a GitHub source address.
          */
         fun normalizeGitHubAddress(address: String): String? =
-            gitHubSlugOf(address)?.let { (owner, repo) -> "https://$GITHUB_HOST/$owner/$repo" }
+            gitHubSlugOf(address)?.let { (owner, repo) -> "https://github.com/$owner/$repo" }
 
         fun addressesToRemove(): List<String> = listOf(
             // Add repository addresses that should be removed during database upgrades and remove them from the lists above

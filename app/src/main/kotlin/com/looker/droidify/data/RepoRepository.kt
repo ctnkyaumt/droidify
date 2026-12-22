@@ -204,8 +204,8 @@ class RepoRepository @Inject constructor(
     }
 
     suspend fun sync(repo: Repo, onState: ((SyncState) -> Unit)? = null): Boolean {
-        // GitHub sources are only synced by the legacy RepositoryUpdater
-        if (Repository.gitHubSlugOf(repo.address) != null) return false
+        // External forge sources are only synced by the legacy RepositoryUpdater
+        if (Repository.isExternalForgeAddress(repo.address)) return false
         var success = false
         var parsedFingerprint: Fingerprint? = null
         var parsedIndex: IndexV2? = null
