@@ -30,6 +30,7 @@ data class ApkManifest(
     val permissions: List<String> = emptyList(),
     val iconResId: Int = 0,
     val roundIconResId: Int = 0,
+    val signerSha256: String = "",
 )
 
 /**
@@ -89,7 +90,14 @@ object ApkManifestReader {
         }
     }
 
-    suspend fun readCentralDirectory(reader: RangeReader): ByteArray {
+    internal data class CentralDirectoryLocation(
+        val offset: Long,
+        val size: Long,
+        val tailOffset: Long,
+        val tail: ByteArray,
+    )
+
+    internal suspend fun locateCentralDirectory(reader: RangeReader): CentralDirectoryLocation {
         val size = reader.size
         if (size < EOCD_SIZE) throw ApkProbeException("File too small to be an APK")
 
@@ -130,11 +138,21 @@ object ApkManifestReader {
             throw ApkProbeException("Central directory too large: $cdSize")
         }
 
-        return if (cdOffset >= tailOffset) {
-            val start = (cdOffset - tailOffset).toInt()
-            tail.copyOfRange(start, start + cdSize.toInt())
+        return CentralDirectoryLocation(
+            offset = cdOffset,
+            size = cdSize,
+            tailOffset = tailOffset,
+            tail = tail,
+        )
+    }
+
+    suspend fun readCentralDirectory(reader: RangeReader): ByteArray {
+        val location = locateCentralDirectory(reader)
+        return if (location.offset >= location.tailOffset) {
+            val start = (location.offset - location.tailOffset).toInt()
+            location.tail.copyOfRange(start, start + location.size.toInt())
         } else {
-            reader.readExactly(cdOffset, cdSize.toInt())
+            reader.readExactly(location.offset, location.size.toInt())
         }
     }
 
