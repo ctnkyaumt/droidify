@@ -122,23 +122,5 @@ data class Product(
 fun List<Pair<Product, Repository>>.findSuggested(
     installedItem: InstalledItem?,
     preferredRepositoryId: Long = 0L,
-): Pair<Product, Repository>? {
-    val candidates = if (preferredRepositoryId > 0L) {
-        filter { (_, repository) -> repository.id == preferredRepositoryId }.ifEmpty { this }
-    } else {
-        this
-    }
-    return candidates.maxWithOrNull(
-        compareBy(
-            { (product, _) ->
-                val suggested = UpdateResolver.findSuggestedRelease(product.releases, installedItem)
-                val isSameSignature = installedItem == null ||
-                    (suggested != null && UpdateResolver.isSignatureCompatible(installedItem.signatures, suggested.signature))
-                product.compatible && isSameSignature
-            },
-            { (product, _) ->
-                product.versionCode
-            },
-        ),
-    )
-}
+): Pair<Product, Repository>? =
+    UpdateResolver.selectPreferredCandidate(this, installedItem, preferredRepositoryId)

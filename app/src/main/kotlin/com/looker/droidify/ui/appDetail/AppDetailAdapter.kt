@@ -58,6 +58,7 @@ import com.looker.droidify.model.Product
 import com.looker.droidify.model.ProductPreference
 import com.looker.droidify.model.Release
 import com.looker.droidify.model.Repository
+import com.looker.droidify.model.UpdateResolver
 import com.looker.droidify.model.findSuggested
 import com.looker.droidify.network.DataSize
 import com.looker.droidify.network.percentBy
@@ -75,7 +76,7 @@ import com.looker.droidify.utility.common.extension.open
 import com.looker.droidify.utility.common.extension.setTextSizeScaled
 import com.looker.droidify.utility.DateFormatter
 import com.looker.droidify.utility.common.nullIfEmpty
-import com.looker.droidify.utility.common.sdkName
+import com.looker.droidify.utility.common.sdkLabel
 import com.looker.droidify.utility.extension.android.Android
 import com.looker.droidify.utility.extension.resources.TypefaceExtra
 import com.looker.droidify.utility.extension.resources.sizeScaled
@@ -1194,7 +1195,11 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
                     isSuggested = isSuggested,
                 )
             }
-            .sortedByDescending { it.release.versionCode }
+            .sortedWith(
+                compareByDescending<Item.ReleaseItem> { it.release.versionCode }
+                    .thenByDescending { it.selectedRepository }
+                    .thenByDescending { UpdateResolver.isOfficialFdroid(it.repository) },
+            )
             .toList()
         if (releaseItems.isNotEmpty()) {
             items += Item.SectionItem(SectionType.VERSIONS)
@@ -1528,7 +1533,7 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
                             holder.progress.isIndeterminate = status.total == null
                             if (status.total != null) {
                                 holder.progress.setProgressCompat(
-                                    status.read.value percentBy status.total.value,
+                                    (status.read.value percentBy status.total.value).coerceAtMost(99),
                                     true,
                                 )
                             }
@@ -1932,16 +1937,8 @@ class AppDetailAdapter(private val callbacks: Callbacks) :
                     }
                 }
                 with(holder.sdkVer) {
-                    val targetSdkVersion = sdkName[item.release.targetSdkVersion]
-                        ?: context.getString(
-                            stringRes.label_unknown_sdk,
-                            item.release.targetSdkVersion,
-                        )
-                    val minSdkVersion = sdkName[item.release.minSdkVersion]
-                        ?: context.getString(
-                            stringRes.label_unknown_sdk,
-                            item.release.minSdkVersion,
-                        )
+                    val targetSdkVersion = sdkLabel(item.release.targetSdkVersion)
+                    val minSdkVersion = sdkLabel(item.release.minSdkVersion)
                     text = context.getString(
                         stringRes.label_sdk_version,
                         targetSdkVersion,

@@ -128,4 +128,108 @@ class UpdateResolverTest {
             "Incompatible signature must not be offered as an update",
         )
     }
+
+    private fun createProduct(
+        repositoryId: Long,
+        releases: List<Release>,
+        packageName: String = "com.example.app",
+    ) = Product(
+        repositoryId = repositoryId,
+        packageName = packageName,
+        name = "Example",
+        summary = "Summary",
+        description = "Description",
+        whatsNew = "",
+        icon = "",
+        metadataIcon = "",
+        author = Product.Author("", "", ""),
+        source = "",
+        changelog = "",
+        web = "",
+        tracker = "",
+        added = 0L,
+        updated = 0L,
+        suggestedVersionCode = 0L,
+        categories = emptyList(),
+        antiFeatures = emptyList(),
+        licenses = emptyList(),
+        donates = emptyList(),
+        screenshots = emptyList(),
+        releases = releases,
+    )
+
+    private fun createRepo(
+        id: Long,
+        name: String,
+        fingerprint: String,
+    ) = Repository(
+        id = id,
+        address = "https://example.com/repo$id",
+        mirrors = emptyList(),
+        name = name,
+        description = "",
+        version = 1,
+        enabled = true,
+        fingerprint = fingerprint,
+        lastModified = "",
+        entityTag = "",
+        updated = 0L,
+        timestamp = 0L,
+        authentication = "",
+    )
+
+    @Test
+    fun `selectPreferredCandidate breaks equal versionCode ties in favor of official F-Droid`() {
+        val izzyRepo = createRepo(id = 1L, name = "IzzyOnDroid", fingerprint = "3BF0D6ABFEAE2F401707B6D966BE743BF0EEE49C2561B9BA39073711F628937A")
+        val fdroidRepo = createRepo(
+            id = 2L,
+            name = "F-Droid",
+            fingerprint = UpdateResolver.OFFICIAL_FDROID_FINGERPRINT.lowercase(),
+        )
+        val release = createRelease(versionCode = 200L, signature = "same_sig")
+        val candidates = listOf(
+            createProduct(1L, listOf(release)) to izzyRepo,
+            createProduct(2L, listOf(release)) to fdroidRepo,
+        )
+
+        val winner = UpdateResolver.selectPreferredCandidate(candidates, installedItem = null)
+        assertNotNull(winner)
+        assertEquals(2L, winner.second.id)
+
+        val ordered = UpdateResolver.orderCandidates(candidates, installedItem = null)
+        assertEquals(listOf(2L, 1L), ordered.map { it.second.id })
+    }
+
+    @Test
+    fun `selectPreferredCandidate respects explicit preferredRepositoryId over F-Droid tie-break`() {
+        val izzyRepo = createRepo(id = 1L, name = "IzzyOnDroid", fingerprint = "3BF0D6ABFEAE2F401707B6D966BE743BF0EEE49C2561B9BA39073711F628937A")
+        val fdroidRepo = createRepo(id = 2L, name = "F-Droid", fingerprint = UpdateResolver.OFFICIAL_FDROID_FINGERPRINT)
+        val release = createRelease(versionCode = 200L, signature = "same_sig")
+        val candidates = listOf(
+            createProduct(2L, listOf(release)) to fdroidRepo,
+            createProduct(1L, listOf(release)) to izzyRepo,
+        )
+
+        val winner = UpdateResolver.selectPreferredCandidate(
+            candidates,
+            installedItem = null,
+            preferredRepositoryId = 1L,
+        )
+        assertNotNull(winner)
+        assertEquals(1L, winner.second.id)
+    }
+
+    @Test
+    fun `selectPreferredCandidate still picks higher versionCode over F-Droid tie-break`() {
+        val izzyRepo = createRepo(id = 1L, name = "IzzyOnDroid", fingerprint = "3BF0D6ABFEAE2F401707B6D966BE743BF0EEE49C2561B9BA39073711F628937A")
+        val fdroidRepo = createRepo(id = 2L, name = "F-Droid", fingerprint = UpdateResolver.OFFICIAL_FDROID_FINGERPRINT)
+        val candidates = listOf(
+            createProduct(2L, listOf(createRelease(versionCode = 200L, signature = "same_sig"))) to fdroidRepo,
+            createProduct(1L, listOf(createRelease(versionCode = 210L, signature = "same_sig"))) to izzyRepo,
+        )
+
+        val winner = UpdateResolver.selectPreferredCandidate(candidates, installedItem = null)
+        assertNotNull(winner)
+        assertEquals(1L, winner.second.id)
+    }
 }

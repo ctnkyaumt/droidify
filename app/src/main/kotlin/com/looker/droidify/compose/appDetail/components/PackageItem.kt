@@ -23,7 +23,7 @@ import com.looker.droidify.R
 import com.looker.droidify.data.model.Package
 import com.looker.droidify.data.model.Repo
 import com.looker.droidify.utility.DateFormatter
-import com.looker.droidify.utility.common.sdkName
+import com.looker.droidify.utility.common.sdkLabel
 
 @Composable
 fun PackageItem(
@@ -68,8 +68,8 @@ fun PackageItem(
                 Text(
                     text = stringResource(
                         R.string.label_sdk_version,
-                        sdkName[item.manifest.usesSDKs.target]!!,
-                        sdkName[item.manifest.usesSDKs.min]!!,
+                        sdkLabel(item.manifest.usesSDKs.target),
+                        sdkLabel(item.manifest.usesSDKs.min),
                     ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.outline,
