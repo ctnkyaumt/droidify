@@ -24,6 +24,11 @@ internal class OkHttpDownloader(
     private val client: OkHttpClient,
     private val dispatcher: CoroutineDispatcher,
     private val retryPolicy: DownloadRetryPolicy = DownloadRetryPolicy(),
+    private val segmentedDownloader: SegmentedDownloader = SegmentedDownloader(
+        client = client,
+        dispatcher = dispatcher,
+        retryPolicy = retryPolicy,
+    ),
 ) : Downloader {
 
     override suspend fun headCall(
@@ -42,9 +47,27 @@ internal class OkHttpDownloader(
         headers: Headers.Builder.() -> Unit,
         block: ProgressListener?,
     ): NetworkResponse = withContext(dispatcher) {
+        val requestHeaders = Headers.Builder().apply(headers).build()
+        val bypassSegmentation = requestHeaders["Range"] != null ||
+            requestHeaders["If-None-Match"] != null ||
+            requestHeaders["If-Modified-Since"] != null ||
+            (target.length() > 0L && !SegmentedDownloader.stateFile(target).exists())
+        if (!bypassSegmentation) {
+            when (
+                val outcome = segmentedDownloader.download(
+                    url = url,
+                    target = target,
+                    headers = { addAll(requestHeaders) },
+                    block = block,
+                )
+            ) {
+                is SegmentedDownloader.Outcome.Finished -> return@withContext outcome.response
+                SegmentedDownloader.Outcome.NotSegmentable -> Unit
+            }
+        }
         var attempt = 0
         while (true) {
-            val response = executeDownload(url, target, headers, block)
+            val response = executeDownload(url, target, { addAll(requestHeaders) }, block)
             if (response is NetworkResponse.Success || !retryPolicy.shouldRetry(response, attempt)) {
                 return@withContext response
             }
@@ -94,16 +117,10 @@ internal class OkHttpDownloader(
                 }
                 networkResponse
             }
-        } catch (e: SocketTimeoutException) {
-            NetworkResponse.Error.SocketTimeout(e)
-        } catch (e: ConnectException) {
-            NetworkResponse.Error.ConnectionTimeout(e)
-        } catch (e: IOException) {
-            NetworkResponse.Error.IO(e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            NetworkResponse.Error.Unknown(e)
+            e.asNetworkError()
         }
     }
 
@@ -134,9 +151,16 @@ internal class OkHttpDownloader(
         .headers(Headers.Builder().apply(headers).build())
 }
 
-private fun Response.asNetworkResponse(): NetworkResponse =
+internal fun Response.asNetworkResponse(): NetworkResponse =
     if (isSuccessful || code == HTTP_NOT_MODIFIED) {
         NetworkResponse.Success(code, headers.getDate("Last-Modified"), header("ETag"))
     } else {
         NetworkResponse.Error.Http(code)
     }
+
+internal fun Exception.asNetworkError(): NetworkResponse.Error = when (this) {
+    is SocketTimeoutException -> NetworkResponse.Error.SocketTimeout(this)
+    is ConnectException -> NetworkResponse.Error.ConnectionTimeout(this)
+    is IOException -> NetworkResponse.Error.IO(this)
+    else -> NetworkResponse.Error.Unknown(this)
+}
