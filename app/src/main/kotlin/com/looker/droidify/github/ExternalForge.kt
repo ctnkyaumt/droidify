@@ -98,12 +98,10 @@ data class ExternalForge(
                 host.startsWith("gitlab.") -> ForgeKind.GITLAB
                 hasGitLabMarker -> ForgeKind.GITLAB
                 host == CODEBERG_HOST || host == "www.$CODEBERG_HOST" -> ForgeKind.CODEBERG
-                host.startsWith("gitea.") || host.startsWith("forgejo.") || host.startsWith("git.") -> {
-                    if (endsWithRepoOrArchive(rawPath)) return null
+                host.startsWith("gitea.") || host.startsWith("forgejo.") || host.startsWith("git.") ->
                     ForgeKind.GITEA
-                }
                 hasReleasesSuffix && !host.startsWith("fdroid.") -> {
-                    if (endsWithRepoOrArchive(rawPath.removeSuffix("/releases"))) return null
+                    if (isFdroidPath(rawPath.removeSuffix("/releases"))) return null
                     ForgeKind.GITEA
                 }
                 else -> return null
@@ -181,11 +179,6 @@ data class ExternalForge(
                 lower.contains("/fdroid/archive/") ||
                 lower == "/repo" ||
                 lower == "/archive"
-        }
-
-        private fun endsWithRepoOrArchive(rawPath: String): Boolean {
-            val lower = rawPath.lowercase().trimEnd('/')
-            return lower.endsWith("/repo") || lower.endsWith("/archive")
         }
 
         private fun isValidSegment(segment: String): Boolean =

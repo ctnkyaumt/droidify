@@ -50,6 +50,7 @@ import kotlin.math.roundToInt
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -89,19 +90,34 @@ class SyncService : ConnectionService<SyncService.Binder>() {
 
         fun forceSyncAll(context: Context) {
             CoroutineScope(Dispatchers.IO).launch {
-                Database.RepositoryAdapter.getAll().forEach {
-                    if (it.lastModified.isNotEmpty() || it.entityTag.isNotEmpty()) {
-                        Database.RepositoryAdapter.put(it.copy(lastModified = "", entityTag = ""))
+                try {
+                    Database.RepositoryAdapter.getAll().forEach {
+                        if (it.lastModified.isNotEmpty() || it.entityTag.isNotEmpty()) {
+                            Database.RepositoryAdapter.put(it.copy(lastModified = "", entityTag = ""))
+                        }
                     }
-                }
-                withContext(Dispatchers.Main) {
-                    Connection(
-                        SyncService::class.java,
-                        onBind = { connection, binder ->
-                            binder.sync(SyncRequest.FORCE)
-                            connection.unbind(context)
-                        },
-                    ).bind(context)
+                    withContext(Dispatchers.Main) {
+                        Connection(
+                            SyncService::class.java,
+                            onBind = { connection, binder ->
+                                try {
+                                    binder.sync(SyncRequest.FORCE)
+                                } catch (e: Exception) {
+                                    Log.w("SyncService", "Failed to start forced sync", e)
+                                } finally {
+                                    try {
+                                        connection.unbind(context)
+                                    } catch (e: Exception) {
+                                        Log.w("SyncService", "Failed to unbind after forceSyncAll", e)
+                                    }
+                                }
+                            },
+                        ).bind(context)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("SyncService", "forceSyncAll failed", e)
                 }
             }
         }

@@ -86,9 +86,21 @@ class ExternalForgeTest {
         assertNotNull(forgejo)
         assertEquals(ForgeKind.GITEA, forgejo.kind)
 
+        val forgejoNamedRepo = ExternalForge.parse("https://forgejo.example.org/owner/repo")
+        assertNotNull(forgejoNamedRepo)
+        assertEquals(ForgeKind.GITEA, forgejoNamedRepo.kind)
+        assertEquals("owner", forgejoNamedRepo.owner)
+        assertEquals("repo", forgejoNamedRepo.repo)
+
         val gitHost = ExternalForge.parse("https://git.selfprivacy.org/SelfPrivacy/selfprivacy.org.app")
         assertNotNull(gitHost)
         assertEquals(ForgeKind.GITEA, gitHost.kind)
+
+        val gitHostNamedRepo = ExternalForge.parse("https://git.example.org/org/repo")
+        assertNotNull(gitHostNamedRepo)
+        assertEquals(ForgeKind.GITEA, gitHostNamedRepo.kind)
+        assertEquals("org", gitHostNamedRepo.owner)
+        assertEquals("repo", gitHostNamedRepo.repo)
 
         val otherWithReleases = ExternalForge.parse("https://code.example.org/alice/demo/releases")
         assertNotNull(otherWithReleases)
@@ -96,7 +108,10 @@ class ExternalForgeTest {
         assertEquals("https://code.example.org/alice/demo", otherWithReleases.canonicalUrl)
 
         assertNull(ExternalForge.parse("https://git.example.org/fdroid/repo"))
-        assertNull(ExternalForge.parse("https://git.example.org/org/repo"))
+        assertNull(ExternalForge.parse("https://git.example.org/repo"))
+        assertNull(ExternalForge.parse("https://example.org/fdroid/repo"))
+        assertNull(ExternalForge.parse("https://example.org/repo"))
+        assertNull(ExternalForge.parse("https://example.org/archive"))
         assertNull(ExternalForge.parse("https://example.org/owner/repo"))
         assertNull(ExternalForge.parse("https://github.com/../repo"))
     }

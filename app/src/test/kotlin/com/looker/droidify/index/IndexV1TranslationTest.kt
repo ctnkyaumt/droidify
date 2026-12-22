@@ -159,12 +159,25 @@ class IndexV1TranslationTest {
             locale = Locale.UK,
             localizedJson = """
                 "en-SHAW": { "name": "Shavian Name", "summary": "Shavian Summary" },
-                "en-US": { "name": "US English Name", "summary": "US English Summary" },
-                "en": { "name": "English Name", "summary": "English Summary" }
+                "en-US": { "name": "US English Name", "summary": "US English Summary" }
             """.trimIndent(),
         )
         assertEquals("US English Name", product.name)
         assertEquals("US English Summary", product.summary)
+    }
+
+    @Test
+    fun `en beats en-US and en-SHAW when locale is en-GB`() {
+        val product = parseLocalizedProductWithLocale(
+            locale = Locale.UK,
+            localizedJson = """
+                "en-SHAW": { "name": "Shavian Name", "summary": "Shavian Summary" },
+                "en-US": { "name": "US English Name", "summary": "US English Summary" },
+                "en": { "name": "English Name", "summary": "English Summary" }
+            """.trimIndent(),
+        )
+        assertEquals("English Name", product.name)
+        assertEquals("English Summary", product.summary)
     }
 
     @Test
