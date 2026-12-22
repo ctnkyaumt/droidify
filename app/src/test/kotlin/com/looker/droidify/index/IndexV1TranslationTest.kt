@@ -1,5 +1,8 @@
 package com.looker.droidify.index
 
+import android.content.res.Resources
+import android.os.Build
+import android.os.LocaleList
 import com.fasterxml.jackson.core.JsonFactory
 import com.looker.droidify.model.Product
 import com.looker.droidify.model.Release
@@ -11,6 +14,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 class IndexV1TranslationTest {
@@ -134,5 +138,118 @@ class IndexV1TranslationTest {
 
         assertEquals("", deserialized.translation)
         assertEquals("com.example.old", deserialized.packageName)
+    }
+
+    @Test
+    fun `en-SHAW does not beat en when locale is en-US`() {
+        val product = parseLocalizedProductWithLocale(
+            locale = Locale.US,
+            localizedJson = """
+                "en-SHAW": { "name": "Shavian Name", "summary": "Shavian Summary" },
+                "en": { "name": "English Name", "summary": "English Summary" }
+            """.trimIndent(),
+        )
+        assertEquals("English Name", product.name)
+        assertEquals("English Summary", product.summary)
+    }
+
+    @Test
+    fun `en-SHAW does not beat en-US when locale is en-GB`() {
+        val product = parseLocalizedProductWithLocale(
+            locale = Locale.UK,
+            localizedJson = """
+                "en-SHAW": { "name": "Shavian Name", "summary": "Shavian Summary" },
+                "en-US": { "name": "US English Name", "summary": "US English Summary" },
+                "en": { "name": "English Name", "summary": "English Summary" }
+            """.trimIndent(),
+        )
+        assertEquals("US English Name", product.name)
+        assertEquals("US English Summary", product.summary)
+    }
+
+    @Test
+    fun `en-SHAW does not beat en when locale is en`() {
+        val product = parseLocalizedProductWithLocale(
+            locale = Locale.ENGLISH,
+            localizedJson = """
+                "en-SHAW": { "name": "Shavian Name", "summary": "Shavian Summary" },
+                "en": { "name": "English Name", "summary": "English Summary" }
+            """.trimIndent(),
+        )
+        assertEquals("English Name", product.name)
+        assertEquals("English Summary", product.summary)
+    }
+
+    private fun parseLocalizedProductWithLocale(
+        locale: Locale,
+        localizedJson: String,
+    ): Product {
+        val config = Resources.getSystem().configuration
+        val previousDefault = Locale.getDefault()
+        @Suppress("DEPRECATION")
+        val previousLocale = config.locale
+        val previousLocales = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) config.locales else null
+        try {
+            Locale.setDefault(locale)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                config.setLocales(LocaleList(locale))
+            } else {
+                @Suppress("DEPRECATION")
+                config.locale = locale
+            }
+
+            val json = """
+            {
+                "repo": {
+                    "name": "Test Repo",
+                    "description": "Test",
+                    "version": 1,
+                    "timestamp": 123456
+                },
+                "apps": [
+                    {
+                        "packageName": "com.example.shaw",
+                        "added": 1600000000000,
+                        "lastUpdated": 1700000000000,
+                        "localized": {
+                            $localizedJson
+                        }
+                    }
+                ],
+                "packages": {}
+            }
+            """.trimIndent()
+
+            val products = mutableListOf<Product>()
+            IndexV1Parser.parse(
+                repositoryId = 1L,
+                inputStream = ByteArrayInputStream(json.toByteArray(Charsets.UTF_8)),
+                callback = object : IndexV1Parser.Callback {
+                    override fun onRepository(
+                        mirrors: List<String>,
+                        name: String,
+                        description: String,
+                        version: Int,
+                        timestamp: Long,
+                    ) {}
+
+                    override fun onProduct(product: Product) {
+                        products.add(product)
+                    }
+
+                    override fun onReleases(packageName: String, releases: List<Release>) {}
+                },
+            )
+            assertEquals(1, products.size)
+            return products.first()
+        } finally {
+            Locale.setDefault(previousDefault)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                config.setLocales(previousLocales)
+            } else {
+                @Suppress("DEPRECATION")
+                config.locale = previousLocale
+            }
+        }
     }
 }

@@ -15,10 +15,9 @@ import com.looker.droidify.utility.common.extension.getPackageName
 import com.looker.droidify.utility.common.extension.notificationManager
 import com.looker.droidify.utility.notifications.createInstallNotification
 import com.looker.droidify.utility.notifications.installNotification
-import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.BufferedReader
 import java.io.InputStream
-import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
 
 class ShizukuInstaller(private val context: Context) : Installer {
 
@@ -38,83 +37,76 @@ class ShizukuInstaller(private val context: Context) : Installer {
             return InstallState.Failed
         }
 
-        return suspendCancellableCoroutine { cont ->
-            var sessionId: String? = null
-            val file = Cache.getReleaseFile(context, installItem.installFileName)
-            try {
-                val fileSize = file.length()
-                if (fileSize == 0L) {
-                    showFailedNotification(installItem, context.getString(R.string.unknown_error_DESC))
-                    if (cont.isActive) cont.resume(InstallState.Failed)
-                    return@suspendCancellableCoroutine
-                }
-                if (cont.isCompleted) return@suspendCancellableCoroutine
-                val installerPackage = context.packageName
-                file.inputStream().use {
-                    val createCommand =
-                        if (SdkCheck.isNougat) {
-                            "pm install-create --user current -i $installerPackage -S $fileSize"
-                        } else {
-                            "pm install-create -i $installerPackage -S $fileSize"
-                        }
-                    val createResult = exec(createCommand)
-                    sessionId = SESSION_ID_REGEX.find(createResult.out)?.value
-                    if (sessionId == null) {
-                        val out = createResult.out
-                        val isPermissionError = out.contains("SecurityException", ignoreCase = true) ||
-                            !runCatching { isShizukuGranted() }.getOrDefault(false)
-                        val errorDesc = if (isPermissionError) {
-                            context.getString(R.string.error_shizuku_not_granted_DESC)
-                        } else {
-                            out.ifBlank { context.getString(R.string.unknown_error_DESC) }
-                        }
-                        showFailedNotification(installItem, errorDesc)
-                        if (cont.isActive) cont.resume(InstallState.Failed)
-                        return@suspendCancellableCoroutine
-                    }
-                    if (cont.isCompleted) return@suspendCancellableCoroutine
-
-                    val writeResult = exec("pm install-write -S $fileSize $sessionId base -", it)
-                    if (writeResult.resultCode != 0) {
-                        showFailedNotification(installItem, context.getString(R.string.unknown_error_DESC))
-                        runCatching { exec("pm install-abandon $sessionId") }
-                        if (cont.isActive) cont.resume(InstallState.Failed)
-                        return@suspendCancellableCoroutine
-                    }
-                    if (cont.isCompleted) return@suspendCancellableCoroutine
-
-                    val commitResult = exec("pm install-commit $sessionId")
-                    if (commitResult.resultCode != 0) {
-                        val out = commitResult.out
-                        val errorDesc = when {
-                            out.contains("INSTALL_FAILED_INSUFFICIENT_STORAGE", ignoreCase = true) ->
-                                context.getString(R.string.insufficient_storage_DESC)
-                            out.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE", ignoreCase = true) ||
-                                out.contains("signatures do not match", ignoreCase = true) ->
-                                context.getString(R.string.incompatible_signature_DESC)
-                            out.isNotBlank() -> out
-                            else -> context.getString(R.string.unknown_error_DESC)
-                        }
-                        showFailedNotification(installItem, errorDesc)
-                        runCatching { exec("pm install-abandon $sessionId") }
-                        if (cont.isActive) cont.resume(InstallState.Failed)
-                        return@suspendCancellableCoroutine
-                    }
-                    if (cont.isCompleted) return@suspendCancellableCoroutine
-                    cont.resume(InstallState.Installed)
-                }
-            } catch (_: Exception) {
-                if (sessionId != null) runCatching { exec("pm install-abandon $sessionId") }
-                val isAlive = runCatching { isShizukuAlive() }.getOrDefault(false)
-                val isGranted = runCatching { isShizukuGranted() }.getOrDefault(false)
-                val errorDesc = when {
-                    !isAlive -> context.getString(R.string.error_shizuku_not_running_DESC)
-                    !isGranted -> context.getString(R.string.error_shizuku_not_granted_DESC)
-                    else -> context.getString(R.string.unknown_error_DESC)
-                }
-                showFailedNotification(installItem, errorDesc)
-                if (cont.isActive) cont.resume(InstallState.Failed)
+        var sessionId: String? = null
+        val file = Cache.getReleaseFile(context, installItem.installFileName)
+        return try {
+            val fileSize = file.length()
+            if (fileSize == 0L) {
+                showFailedNotification(installItem, context.getString(R.string.unknown_error_DESC))
+                return InstallState.Failed
             }
+            val installerPackage = context.packageName
+            file.inputStream().use { stream ->
+                val createCommand = if (SdkCheck.isNougat) {
+                    "pm install-create --user current -i $installerPackage -S $fileSize"
+                } else {
+                    "pm install-create -i $installerPackage -S $fileSize"
+                }
+                val createResult = exec(createCommand)
+                val createdId = SESSION_ID_REGEX.find(createResult.out)?.value
+                if (createdId == null) {
+                    val out = createResult.out
+                    val isPermissionError = out.contains("SecurityException", ignoreCase = true) ||
+                        !runCatching { isShizukuGranted() }.getOrDefault(false)
+                    val errorDesc = if (isPermissionError) {
+                        context.getString(R.string.error_shizuku_not_granted_DESC)
+                    } else {
+                        out.ifBlank { context.getString(R.string.unknown_error_DESC) }
+                    }
+                    showFailedNotification(installItem, errorDesc)
+                    return InstallState.Failed
+                }
+                sessionId = createdId
+
+                val writeResult = exec("pm install-write -S $fileSize $createdId base -", stream)
+                if (writeResult.resultCode != 0) {
+                    showFailedNotification(installItem, context.getString(R.string.unknown_error_DESC))
+                    runCatching { exec("pm install-abandon $createdId") }
+                    return InstallState.Failed
+                }
+
+                val commitResult = exec("pm install-commit $createdId")
+                if (commitResult.resultCode != 0) {
+                    val out = commitResult.out
+                    val errorDesc = when {
+                        out.contains("INSTALL_FAILED_INSUFFICIENT_STORAGE", ignoreCase = true) ->
+                            context.getString(R.string.insufficient_storage_DESC)
+                        out.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE", ignoreCase = true) ||
+                            out.contains("signatures do not match", ignoreCase = true) ->
+                            context.getString(R.string.incompatible_signature_DESC)
+                        out.isNotBlank() -> out
+                        else -> context.getString(R.string.unknown_error_DESC)
+                    }
+                    showFailedNotification(installItem, errorDesc)
+                    runCatching { exec("pm install-abandon $createdId") }
+                    return InstallState.Failed
+                }
+                InstallState.Installed
+            }
+        } catch (e: CancellationException) {
+            if (sessionId != null) runCatching { exec("pm install-abandon $sessionId") }
+            throw e
+        } catch (_: Exception) {
+            if (sessionId != null) runCatching { exec("pm install-abandon $sessionId") }
+            val isAlive = runCatching { isShizukuAlive() }.getOrDefault(false)
+            val isGranted = runCatching { isShizukuGranted() }.getOrDefault(false)
+            val errorDesc = when {
+                !isAlive -> context.getString(R.string.error_shizuku_not_running_DESC)
+                !isGranted -> context.getString(R.string.error_shizuku_not_granted_DESC)
+                else -> context.getString(R.string.unknown_error_DESC)
+            }
+            showFailedNotification(installItem, errorDesc)
+            InstallState.Failed
         }
     }
 
